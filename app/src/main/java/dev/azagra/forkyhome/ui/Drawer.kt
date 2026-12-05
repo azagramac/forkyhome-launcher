@@ -64,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -100,6 +101,12 @@ import dev.azagra.forkyhome.data.resolveIconSizeDp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private data class DrawerMenuTarget(
+    val app: AppInfo,
+    val offset: DpOffset,
+    val anchorBoundsInWindow: Rect?,
+)
 
 private val DrawerTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 private val SearchBarShape = RoundedCornerShape(28.dp)
@@ -291,8 +298,10 @@ fun AppDrawer(
 
         var pressedKey by remember { mutableStateOf<String?>(null) }
         var longPressedKey by remember { mutableStateOf<String?>(null) }
-        var menuTarget by remember { mutableStateOf<Pair<AppInfo, DpOffset>?>(null) }
+        var menuTarget by remember { mutableStateOf<DrawerMenuTarget?>(null) }
         var gridCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val drawerIconSizePx = with(density) { drawerIconSize.toPx() }
+        val iconTopPadPx = with(density) { 6.dp.toPx() }
 
         val currentFiltered by rememberUpdatedState(filtered)
         val currentEnableDrag by rememberUpdatedState(!s.lockDesktop)
@@ -350,7 +359,14 @@ fun AppDrawer(
                                     val menuOff = with(density) {
                                         DpOffset(hit.offset.x.toDp(), (hit.offset.y + hit.size.height / 2).toDp())
                                     }
-                                    menuTarget = app to menuOff
+                                    val anchorWin = gridCoords?.takeIf { it.isAttached }?.let { c ->
+                                        val tl = c.localToWindow(Offset(hit.offset.x.toFloat(), hit.offset.y.toFloat()))
+                                        val cx = tl.x + hit.size.width * 0.5f
+                                        val half = drawerIconSizePx * 0.5f
+                                        val top = tl.y + iconTopPadPx
+                                        Rect(cx - half, top, cx + half, top + drawerIconSizePx)
+                                    }
+                                    menuTarget = DrawerMenuTarget(app, menuOff, anchorWin)
                                 } else {
                                     longPressedKey = app.key
                                     currentOnItemHoldChange(true)
@@ -389,7 +405,14 @@ fun AppDrawer(
                                         val menuOff = with(density) {
                                             DpOffset(hit.offset.x.toDp(), (hit.offset.y + hit.size.height / 2).toDp())
                                         }
-                                        menuTarget = app to menuOff
+                                        val anchorWin = gridCoords?.takeIf { it.isAttached }?.let { c ->
+                                            val tl = c.localToWindow(Offset(hit.offset.x.toFloat(), hit.offset.y.toFloat()))
+                                            val cx = tl.x + hit.size.width * 0.5f
+                                            val half = drawerIconSizePx * 0.5f
+                                            val top = tl.y + iconTopPadPx
+                                            Rect(cx - half, top, cx + half, top + drawerIconSizePx)
+                                        }
+                                        menuTarget = DrawerMenuTarget(app, menuOff, anchorWin)
                                     }
                                 }
                             }
@@ -431,13 +454,14 @@ fun AppDrawer(
                 },
                 modifier = Modifier.matchParentSize(),
             )
-            menuTarget?.let { (menuApp, menuOffset) ->
-                val actionsProvider = remember(menuApp.key) { { actionsFor(menuApp) } }
+            menuTarget?.let { target ->
+                val actionsProvider = remember(target.app.key) { { actionsFor(target.app) } }
                 AppActionsMenu(
-                    appKey = menuApp.key,
+                    appKey = target.app.key,
                     actionsProvider = actionsProvider,
                     onDismiss = { menuTarget = null },
-                    offset = menuOffset,
+                    offset = target.offset,
+                    anchorBoundsInWindow = target.anchorBoundsInWindow,
                 )
             }
         }
