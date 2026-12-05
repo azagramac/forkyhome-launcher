@@ -2,6 +2,7 @@ package dev.azagra.forkyhome.ui
 
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager
@@ -370,6 +371,7 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
     var showMenu by remember { mutableStateOf(false) }
     var menuOffsetInRoot by remember { mutableStateOf(Offset.Zero) }
     var showWidgets by remember { mutableStateOf(false) }
+    var widgetPickerPackageFilter by remember { mutableStateOf<String?>(null) }
     var resizingWidgetId by remember { mutableStateOf<Int?>(null) }
     var openFolderId by remember { mutableStateOf<Int?>(null) }
     var editingIconApp by remember { mutableStateOf<AppInfo?>(null) }
@@ -546,6 +548,27 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
 
     fun common(app: AppInfo): List<MenuAction> = buildList {
         addAll(shortcutActions(app))
+        val hasWidgets = runCatching {
+            widgets.manager.installedProviders.any {
+                it.provider.packageName == app.pkg &&
+                    (it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0
+            }
+        }.getOrDefault(false)
+        if (hasWidgets) {
+            add(
+                MenuAction(
+                    label = ctx.getString(R.string.menu_widgets),
+                    icon = Icons.Default.Add,
+                    isWidgetShortcut = true,
+                ) {
+                    if (checkUnlocked()) {
+                        if (drawer.isOpen) drawer.animateTo(0f)
+                        widgetPickerPackageFilter = app.pkg
+                        showWidgets = true
+                    }
+                }
+            )
+        }
         val isProtected = app.pkg in latestSettings.protectedApps
         add(
             MenuAction(
@@ -1679,8 +1702,16 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
     if (showWidgets) {
         WidgetPicker(
             controller = widgets,
-            onPick = { info -> showWidgets = false; widgets.request(info) },
-            onDismiss = { showWidgets = false },
+            initialPackageFilter = widgetPickerPackageFilter,
+            onPick = { info ->
+                showWidgets = false
+                widgetPickerPackageFilter = null
+                widgets.request(info)
+            },
+            onDismiss = {
+                showWidgets = false
+                widgetPickerPackageFilter = null
+            },
         )
     }
 

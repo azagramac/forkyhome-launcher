@@ -23,12 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -41,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -51,7 +47,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import dev.azagra.forkyhome.data.AppInfo
 import dev.azagra.forkyhome.data.IconShape
 
-private val PopupMenuShape = RoundedCornerShape(22.dp)
 private val SquircleShape = RoundedCornerShape(percent = 30)
 private val RoundedRectIconShape = RoundedCornerShape(percent = 20)
 private val TeardropIconShape = RoundedCornerShape(
@@ -85,6 +82,7 @@ data class MenuAction(
     val icon: ImageVector? = null,
     val isShortcut: Boolean = false,
     val iconBitmap: ImageBitmap? = null,
+    val isWidgetShortcut: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -233,10 +231,27 @@ fun AppIcon(
             badgeContentColor = badgeContentColor,
         )
         if (menu) {
+            val density = LocalDensity.current
+            val anchorBounds = remember(menu, iconSize) {
+                val c = ref.coords?.takeIf { it.isAttached } ?: return@remember null
+                val boxWin = c.boundsInWindow()
+                val iconPx = with(density) { iconSize.toPx() }
+                val padPx = with(density) { 6.dp.toPx() }
+                val cx = (boxWin.left + boxWin.right) * 0.5f
+                val halfIcon = iconPx * 0.5f
+                val top = boxWin.top + padPx
+                Rect(
+                    left = cx - halfIcon,
+                    top = top,
+                    right = cx + halfIcon,
+                    bottom = top + iconPx,
+                )
+            }
             AppActionsMenu(
                 appKey = app.key,
                 actionsProvider = ref.actionsProvider,
                 onDismiss = { menu = false },
+                anchorBoundsInWindow = anchorBounds,
             )
         }
     }
@@ -368,94 +383,18 @@ fun AppActionsMenu(
     actionsProvider: () -> List<MenuAction>,
     onDismiss: () -> Unit,
     offset: DpOffset = DpOffset.Zero,
+    anchorBoundsInWindow: Rect? = null,
 ) {
     val actions by produceState<List<MenuAction>?>(null, appKey) {
         value = withContext(Dispatchers.IO) { actionsProvider() }
     }
     val loadedActions = actions
     if (loadedActions != null) {
-        val shortcuts = remember(loadedActions) { loadedActions.filter { it.isShortcut } }
-        val standardActions = remember(loadedActions) { loadedActions.filter { !it.isShortcut } }
-        DropdownMenu(
-            expanded = true,
-            onDismissRequest = onDismiss,
-            offset = offset,
-            shape = PopupMenuShape,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
-        ) {
-            shortcuts.forEach { a ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            a.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    leadingIcon = if (a.iconBitmap != null) {
-                        {
-                            Image(
-                                bitmap = a.iconBitmap,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                    } else a.icon?.let { ic ->
-                        {
-                            Icon(
-                                imageVector = ic,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                    },
-                    colors = MenuDefaults.itemColors(
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        leadingIconColor = MaterialTheme.colorScheme.secondary,
-                    ),
-                    onClick = {
-                        onDismiss()
-                        a.onClick()
-                    },
-                )
-            }
-            if (shortcuts.isNotEmpty() && standardActions.isNotEmpty()) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
-            }
-            standardActions.forEach { a ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            a.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    leadingIcon = a.icon?.let { ic ->
-                        {
-                            Icon(
-                                imageVector = ic,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                    colors = MenuDefaults.itemColors(
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        leadingIconColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    onClick = {
-                        onDismiss()
-                        a.onClick()
-                    },
-                )
-            }
-        }
+        TrebuchetAppPopup(
+            anchorBoundsInWindow = anchorBoundsInWindow,
+            actions = loadedActions,
+            onDismiss = onDismiss,
+        )
     }
 }
 

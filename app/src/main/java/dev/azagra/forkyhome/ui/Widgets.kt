@@ -558,6 +558,7 @@ fun WidgetPicker(
     controller: WidgetController,
     onPick: (AppWidgetProviderInfo) -> Unit,
     onDismiss: () -> Unit,
+    initialPackageFilter: String? = null,
 ) {
     val ctx = LocalContext.current
     val groups by produceState<List<WidgetAppGroup>>(emptyList(), controller) {
@@ -580,12 +581,16 @@ fun WidgetPicker(
         }
     }
     var query by remember { mutableStateOf("") }
-    var expandedPkg by remember { mutableStateOf<String?>(null) }
+    var expandedPkg by remember(initialPackageFilter) { mutableStateOf(initialPackageFilter) }
 
-    val filteredGroups = remember(groups, query) {
+    val filteredGroups = remember(groups, query, initialPackageFilter) {
         val q = query.trim()
         if (q.isEmpty()) {
-            groups
+            if (initialPackageFilter == null) {
+                groups
+            } else {
+                groups.sortedByDescending { it.pkg == initialPackageFilter }
+            }
         } else {
             groups.mapNotNull { g ->
                 if (g.appLabel.contains(q, ignoreCase = true)) {
