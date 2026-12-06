@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -154,6 +155,8 @@ fun AppDrawer(
     val searchIconTint = if (s.drawerBg == DrawerBg.SYSTEM) MaterialTheme.colorScheme.primary else on
     val gridState = rememberLazyGridState()
     val focusManager = LocalFocusManager.current
+    var isSearchFocused by remember { mutableStateOf(false) }
+    val currentSearchFocused by rememberUpdatedState(isSearchFocused)
     val isDraggingFromDrawer = draggedDrawerAppKey != null
     val currentHoldingOrDragging by rememberUpdatedState(isHoldingOrDragging)
     val dragSpanPx = remember(heightPx) { (heightPx * 0.68f).coerceAtLeast(1f) }
@@ -191,7 +194,7 @@ fun AppDrawer(
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
                 if (!currentHoldingOrDragging && source == NestedScrollSource.UserInput && available.y > 0) {
-                    focusManager.clearFocus()
+                    if (currentSearchFocused) focusManager.clearFocus()
                     drawer.drag(-available.y / dragSpanPx)
                     Offset(0f, available.y)
                 } else Offset.Zero
@@ -250,8 +253,9 @@ fun AppDrawer(
                 .align(Alignment.CenterHorizontally)
         )
         val searchPlaceholder = stringResource(R.string.search_apps)
-        val searchTextStyle = MaterialTheme.typography.bodyLarge.copy(color = on)
-        val placeholderStyle = MaterialTheme.typography.bodyLarge.copy(color = on.copy(alpha = 0.65f))
+        val bodyLargeStyle = MaterialTheme.typography.bodyLarge
+        val searchTextStyle = remember(bodyLargeStyle, on) { bodyLargeStyle.copy(color = on) }
+        val placeholderStyle = remember(bodyLargeStyle, on) { bodyLargeStyle.copy(color = on.copy(alpha = 0.65f)) }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -284,7 +288,9 @@ fun AppDrawer(
                     singleLine = true,
                     textStyle = searchTextStyle,
                     cursorBrush = SolidColor(searchIconTint),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isSearchFocused = it.isFocused },
                 )
             }
         }
@@ -520,16 +526,16 @@ private fun TrebuchetFastScroller(
             isBarVisible = false
         }
     }
-    val barAlpha by animateFloatAsState(
+    val barAlphaState = animateFloatAsState(
         targetValue = if (isBarVisible) 1f else 0f,
         animationSpec = tween(durationMillis = if (isBarVisible) 150 else 250),
         label = "fastScrollBarAlpha",
     )
 
-    var dragProgress by remember { mutableFloatStateOf(0f) }
+    val dragProgressState = remember { mutableFloatStateOf(0f) }
     var currentLetter by remember { mutableStateOf("") }
 
-    val scrollProgress by remember(gridState, apps.size, columns) {
+    val scrollProgressState = remember(gridState, apps.size, columns) {
         derivedStateOf {
             val rowCount = ((apps.size + columns - 1) / columns).coerceAtLeast(1)
             val firstRow = gridState.firstVisibleItemIndex / columns
@@ -544,8 +550,6 @@ private fun TrebuchetFastScroller(
         }
     }
 
-    val effectiveProgress = if (isDragging) dragProgress else scrollProgress
-
     val currentApps by rememberUpdatedState(apps)
     val currentColumns by rememberUpdatedState(columns)
     val currentOnDraggingChange by rememberUpdatedState(onDraggingChange)
@@ -558,11 +562,10 @@ private fun TrebuchetFastScroller(
         val containerHeightPx = with(density) { maxHeight.toPx() }
         val trackHeightPx = (containerHeightPx - trackTopPx - trackBottomPx).coerceAtLeast(thumbHeightPx)
         val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-        val thumbOffsetY = trackTopPx + effectiveProgress * travelPx
 
         fun scrollToFraction(fraction: Float) {
             val clamped = fraction.coerceIn(0f, 1f)
-            dragProgress = clamped
+            dragProgressState.floatValue = clamped
             val list = currentApps
             if (list.isEmpty()) return
             val cols = currentColumns.coerceAtLeast(1)
@@ -591,8 +594,6 @@ private fun TrebuchetFastScroller(
         }
 
         if (popupAlpha > 0.01f && currentLetter.isNotEmpty()) {
-            val popupCenterOffset = (thumbOffsetY + thumbHeightPx * 0.25f - popupHeightPx * 0.5f)
-                .coerceIn(0f, (containerHeightPx - popupHeightPx).coerceAtLeast(0f))
             val teardropPath = remember { Path() }
             val teardropMatrix = remember { Matrix() }
             val teardropPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
@@ -601,7 +602,13 @@ private fun TrebuchetFastScroller(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(x = 0, y = popupCenterOffset.roundToInt()) }
+                    .offset {
+                        val progress = if (isDragging) dragProgressState.floatValue else scrollProgressState.value
+                        val thumbY = trackTopPx + progress * travelPx
+                        val popupCenterOffset = (thumbY + thumbHeightPx * 0.25f - popupHeightPx * 0.5f)
+                            .coerceIn(0f, (containerHeightPx - popupHeightPx).coerceAtLeast(0f))
+                        IntOffset(x = 0, y = popupCenterOffset.roundToInt())
+                    }
                     .padding(end = 36.dp)
                     .size(width = popupWidth, height = popupHeight)
                     .graphicsLayer { alpha = popupAlpha },
@@ -646,7 +653,7 @@ private fun TrebuchetFastScroller(
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
                 .width(34.dp)
-                .graphicsLayer { alpha = barAlpha }
+                .graphicsLayer { alpha = barAlphaState.value }
                 .pointerInput(trackTopPx, travelPx, thumbHeightPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -683,7 +690,11 @@ private fun TrebuchetFastScroller(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(x = 0, y = thumbOffsetY.roundToInt()) }
+                    .offset {
+                        val progress = if (isDragging) dragProgressState.floatValue else scrollProgressState.value
+                        val thumbY = trackTopPx + progress * travelPx
+                        IntOffset(x = 0, y = thumbY.roundToInt())
+                    }
                     .padding(end = 5.dp)
                     .width(animatedTrackWidth + thumbPadding * 2)
                     .height(thumbHeight)

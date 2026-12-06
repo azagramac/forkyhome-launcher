@@ -31,19 +31,32 @@ class MainActivity : ComponentActivity() {
     private lateinit var container: Container
     private lateinit var widgets: WidgetController
     private var wasStopped = false
+    private var isStarted = false
+    private var syncedDrawerIconOnce = false
     private var pausedAtMs = 0L
     private var lastAppReturnMs = 0L
     private var highModeId = 0
     private val restoreRefreshRate = Runnable { setPreferredDisplayMode(0) }
+    private val resumeDeferredWork = Runnable {
+        if (!isStarted) return@Runnable
+        NotificationCounter.setUiVisible(true)
+        if (!syncedDrawerIconOnce) {
+            syncedDrawerIconOnce = true
+            lifecycleScope.launch(Dispatchers.IO) {
+                syncLauncherDrawerIconVisibility()
+            }
+        }
+    }
 
     private companion object {
         const val HIGH_REFRESH_HOLD_MS = 2000L
+        const val RETURN_DEFER_MS = 250L
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        applyHighRefreshRate()
+        configureRefreshRate()
         container = (application as LauncherApp).container
 
         widgets = WidgetController(this) { id, info ->
@@ -66,7 +79,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val s: LauncherSettings? by container.settings.flow.collectAsStateWithLifecycle(initialValue = null)
+            val s: LauncherSettings? by container.settingsState.collectAsStateWithLifecycle()
             s?.let { st ->
                 LauncherTheme(st.themeMode, st.dynamicColor) {
                     LauncherScreen(st, widgets, container)
@@ -77,25 +90,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        NotificationCounter.setUiVisible(true)
+        isStarted = true
         container.apps.setUiVisible(true)
-        widgets.host.startListening()
+        widgets.startListeningAsync()
+        val decor = window.decorView
+        decor.removeCallbacks(resumeDeferredWork)
+        decor.postDelayed(resumeDeferredWork, RETURN_DEFER_MS)
     }
 
     override fun onResume() {
         super.onResume()
         wasStopped = false
         pausedAtMs = 0L
-        applyHighRefreshRate()
-        lifecycleScope.launch(Dispatchers.IO) {
-            syncLauncherDrawerIconVisibility()
-        }
     }
 
     override fun onPause() {
         pausedAtMs = SystemClock.uptimeMillis()
-        window.decorView.removeCallbacks(restoreRefreshRate)
-        setPreferredDisplayMode(0)
         super.onPause()
     }
 
@@ -117,22 +127,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // La frecuencia alta solo se fuerza mientras el usuario interactúa; en reposo se
-    // devuelve el control al sistema para que el panel pueda bajar de Hz y ahorrar batería.
-    private fun applyHighRefreshRate() {
+    private fun configureRefreshRate() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             if (!window.frameRateBoostOnTouchEnabled) {
                 window.frameRateBoostOnTouchEnabled = true
             }
         }
-        highModeId = display?.let { d ->
-            val cur = d.mode
-            d.supportedModes
-                .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
-                .maxByOrNull { it.refreshRate }
-                ?.modeId
-        } ?: 0
-        setPreferredDisplayMode(0)
+        if (highModeId == 0) {
+            highModeId = display?.let { d ->
+                val cur = d.mode
+                d.supportedModes
+                    .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                    .maxByOrNull { it.refreshRate }
+                    ?.modeId
+            } ?: 0
+        }
     }
 
     private fun syncLauncherDrawerIconVisibility() {
@@ -164,9 +173,16 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         wasStopped = true
+        isStarted = false
+        val decor = window.decorView
+        decor.removeCallbacks(resumeDeferredWork)
+        decor.removeCallbacks(restoreRefreshRate)
+        if (highModeId != 0 && window.attributes.preferredDisplayModeId != 0) {
+            setPreferredDisplayMode(0)
+        }
         NotificationCounter.setUiVisible(false)
         container.apps.setUiVisible(false)
-        widgets.host.stopListening()
+        widgets.stopListeningAsync()
     }
 
     override fun onNewIntent(intent: Intent) {

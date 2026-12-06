@@ -98,15 +98,17 @@ Built for responsive interactions, high-refresh-rate displays and efficient reso
 
 - **Pre-Clipped Icon Shapes:** `IconShape` masks are baked into cached bitmaps in `AppRepository`, avoiding repeated GPU clipping during app drawer scrolling.
 
-- **Zero-Allocation Drawer Cells:** `DrawerAppIcon` avoids per-cell `pointerInput` coroutines, `onPlaced` observers and nested popup menus. A shared gesture detector and `AppActionsMenu` handle tap, long-press actions and drag-to-home.
+- **Zero-Allocation Drawer Cells:** `DrawerAppIcon` avoids per-cell `pointerInput` coroutines, `onPlaced` observers and nested popup menus. A shared gesture detector and `TrebuchetAppPopup` handle tap, long-press actions, system shortcuts and drag-to-home.
+
+- **Phase-Isolated Fast Scroller & Drawer Scroll:** `TrebuchetFastScroller` defers scroll-progress and alpha state reads to `.offset { ... }` and `.graphicsLayer { ... }` phases (zero per-frame recompositions during sustained scrolling), caches search `TextStyle`s with `remember`, and clears search focus on nested scroll only when the search field is actively focused.
 
 - **Zero-Recomposition Drag & Drop:** Drag coordinates are isolated using `derivedStateOf` and `Modifier.graphicsLayer` translations. Home screen items animate using `Animatable` pixel offsets without triggering unnecessary re-layouts.
 
-- **Asynchronous Loaders:** Widget provider lists, widget icons, installed icon packs and application shortcuts are loaded off the main thread using `Dispatchers.IO`.
+- **Asynchronous Loaders & Lifecycle Deferral:** Widget provider lists, widget icons, installed icon packs and application shortcuts are loaded off the main thread using `Dispatchers.IO`. `WidgetController` runs `AppWidgetHost.startListening()` / `stopListening()` on a dedicated single-thread background executor, and `AtAGlance` reads initial battery and alarm state once before frame 1 while deferring broadcast receiver registration (`260ms`) and keying date/calendar refreshes by minute.
 
 - **Baseline Profile & R8:** Includes `app/src/main/baseline-prof.txt` and `androidx.profileinstaller` for AOT compilation of startup, `HorizontalPager`, `LazyVerticalGrid`, gesture and pointer interaction paths. Release builds also enable R8 minification and resource shrinking.
 
-- **Adaptive High Refresh Rate:** Selects the highest supported display refresh rate for the current resolution. On Android 15+ (API 35+), enables `window.frameRateBoostOnTouchEnabled` and `View.REQUESTED_FRAME_RATE_CATEGORY_HIGH`.
+- **Adaptive High Refresh Rate:** Selects the highest supported display refresh rate for the current resolution. `MainActivity` applies touch-triggered high refresh rate boost (`preferredDisplayModeId` on `dispatchTouchEvent`, avoiding `window.attributes` mutations during lifecycle resume/pause) alongside `window.frameRateBoostOnTouchEnabled` and `View.REQUESTED_FRAME_RATE_CATEGORY_HIGH` on Android 15+ (API 35+).
 
 ### Measured Release Performance
 
@@ -119,9 +121,15 @@ adb shell dumpsys gfxinfo dev.azagra.forkyhome
 | Device | Android | Rom | Frames | Janky Frames | UI p50 | UI p90 | UI p95 | UI p99 | Frames <= 8ms | GPU p50 / p99 | Slow Bitmap Uploads |
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **OnePlus 8T** | Android 17 | LineageOS 24.0 | 1,854 | 2.54% (47) | 6ms | 9ms | 13ms | 40ms | 88.9% | 2ms / 6ms | 0 |
-| **Nothing Phone (2)** | Android 16 | LineageOS 23.2 | 3,833 | 0.91% (35) | 5ms | 8ms | 9ms | 15ms | 93.7% | 3ms / 6ms | 0 |
+| **Nothing Phone (2)** | Android 16 | LineageOS 23.2 | 4,640 | 0.58% (27) | 5ms | 7ms | 8ms | 15ms | 95.5% | 3ms / 8ms | 3 |
 | **Google Pixel 10 Pro XL** | Android 17 | Stock | 3,768 | 0.89% (31) | 4ms | 8ms | 8ms | 12ms | 94.5% | 2ms / 5ms | 0 |
 | **Nothing Phone (2a)** | Android 17 | NothingOS 5 | 4,241 | 0.09% (4) | 6ms | 10ms | 13ms | 36ms | 86.1% | 3ms / 6ms | 0 |
+
+**Additional profiling notes (Nothing Phone (2), release build `0.1.0-dev.57`):**
+
+- **Sustained App Drawer Scroll (`3,911` hot frames):** `0.31%` jank (`12 / 3,911`), `96.9%` of frames completed in `<= 8ms` (within the 120 Hz `8.33ms` frame budget), `0` missed Vsyncs, and GPU frame time `3ms` through p95 (`8ms` p99).
+- **ART Compilation Impact (`adb install` vs `speed-profile`):** Fresh ADB installs start in `status=verify` (`UI p90 20ms`, `p99 150ms`, `10.15%` jank); applying the bundled Baseline Profile via `speed-profile` drops UI frame times to `p50 5ms / p90 7ms / p95 8ms / p99 15ms` and `0.58%` jank.
+- **Memory Footprint (`dumpsys meminfo`):** `~102.5 MB` Total PSS (`13.0 MB` Java Heap, `64.8 MB` Native Heap including 288 cached hardware icon bitmaps, `4.2 MB` Graphics).
 
 ### Native Android Integration
 
@@ -215,6 +223,14 @@ To update an existing installation without losing your layout or settings:
 
 ```bash
 adb install -r dev.azagra.forkyhome-<version>.apk
+```
+
+#### Immediate ART Profile Compilation (Recommended after ADB install)
+
+APKs installed via `adb install` (whether official `main` releases or manual `develop` release builds) start in ART `verify` mode until Android's idle/charging background optimization runs. To immediately compile the bundled Baseline Profile for full 120 Hz smoothness from the first launch (the compiled profile persists across reboots until the next reinstall):
+
+```bash
+adb shell cmd package compile -m speed-profile -f dev.azagra.forkyhome
 ```
 
 ### Debug Build
