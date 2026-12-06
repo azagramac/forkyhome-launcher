@@ -83,9 +83,10 @@ fun AtAGlanceHeader(
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var nextAlarmMillis by remember { mutableLongStateOf(0L) }
-    var batteryPct by remember { mutableIntStateOf(100) }
-    var isCharging by remember { mutableStateOf(false) }
+    val initialBattery = remember(ctx) { readInitialBatteryState(ctx) }
+    var nextAlarmMillis by remember(ctx) { mutableLongStateOf(readNextAlarmMillis(ctx)) }
+    var batteryPct by remember(ctx) { mutableIntStateOf(initialBattery.first) }
+    var isCharging by remember(ctx) { mutableStateOf(initialBattery.second) }
     var hasCalendarPerm by remember(ctx) { mutableStateOf(checkCalendarPerm(ctx)) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -116,15 +117,11 @@ fun AtAGlanceHeader(
                     }
                 }
             }
-            if (action == Intent.ACTION_BATTERY_CHANGED && batteryIntent != null) {
-                val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-                if (level >= 0 && scale > 0) {
-                    batteryPct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
+            if (action == Intent.ACTION_BATTERY_CHANGED) {
+                parseBatteryIntent(batteryIntent)?.let { (pct, charging) ->
+                    if (batteryPct != pct) batteryPct = pct
+                    if (isCharging != charging) isCharging = charging
                 }
-                val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-                isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    status == BatteryManager.BATTERY_STATUS_FULL
             }
         }
 
@@ -186,7 +183,8 @@ fun AtAGlanceHeader(
         }
     }
 
-    val nextEvent by produceState<NextCalendarEvent?>(null, s.smartspaceShowCalendar, hasCalendarPerm, nowMillis / 60_000L) {
+    val nowMinute = nowMillis / 60_000L
+    val nextEvent by produceState<NextCalendarEvent?>(null, s.smartspaceShowCalendar, hasCalendarPerm, nowMinute) {
         value = if (s.smartspaceShowCalendar && hasCalendarPerm) {
             withContext(Dispatchers.IO) { readNextCalendarEvent(ctx, nowMillis) }
         } else {
@@ -200,11 +198,11 @@ fun AtAGlanceHeader(
         SmartspaceTimeFormat.TWELVE_HOUR -> false
         SmartspaceTimeFormat.TWENTY_FOUR_HOUR -> true
     }
-    val dateText = remember(nowMillis, locale) {
+    val dateText = remember(nowMinute, locale) {
         val raw = SimpleDateFormat("EEEE, d MMM", locale).format(Date(nowMillis))
         raw.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
     }
-    val timeText = remember(nowMillis, locale, use24Hour) {
+    val timeText = remember(nowMinute, locale, use24Hour) {
         val pattern = if (use24Hour) "HH:mm" else "h:mm a"
         SimpleDateFormat(pattern, locale).format(Date(nowMillis))
     }
@@ -368,6 +366,23 @@ fun AtAGlanceHeader(
         }
     }
 }
+
+private fun parseBatteryIntent(intent: Intent?): Pair<Int, Boolean>? {
+    if (intent == null) return null
+    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+    if (level < 0 || scale <= 0) return null
+    val pct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+    val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+        status == BatteryManager.BATTERY_STATUS_FULL
+    return pct to charging
+}
+
+private fun readInitialBatteryState(ctx: Context): Pair<Int, Boolean> =
+    runCatching {
+        parseBatteryIntent(ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+    }.getOrNull() ?: (100 to false)
 
 private fun checkCalendarPerm(ctx: Context): Boolean =
     ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
