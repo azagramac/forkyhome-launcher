@@ -14,6 +14,7 @@ HSPLdev/azagra/forkyhome/ui/LauncherScreenKt;->**(**)**
 HSPLdev/azagra/forkyhome/ui/DrawerKt;->**(**)**
 HSPLdev/azagra/forkyhome/ui/DrawerState;->**(**)**
 HSPLdev/azagra/forkyhome/ui/AppIconKt;->**(**)**
+HSPLdev/azagra/forkyhome/ui/TrebuchetAppPopupKt;->**(**)**
 HSPLdev/azagra/forkyhome/ui/AtAGlanceKt;->**(**)**
 HSPLdev/azagra/forkyhome/ui/WidgetsKt;->**(**)**
 

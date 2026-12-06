@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -27,6 +27,28 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: 🧭 Resolve Build Mode & Branch Guard
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ github.ref_name }}" != "develop" ]; then
+              echo "::error::❌ Manual release-mode testing builds can only be triggered from the 'develop' branch."
+              exit 1
+            fi
+            {
+              echo "BUILD_MODE=manual-release"
+              echo "VERSION=0.1.0-dev.${{ github.run_number }}"
+              echo "APK_DIR=app/build/outputs/apk/release"
+              echo "PUBLISH_GH_RELEASE=true"
+            } >> "$GITHUB_ENV"
+          else
+            {
+              echo "BUILD_MODE=push-debug"
+              echo "VERSION=0.1.0"
+              echo "APK_DIR=app/build/outputs/apk/debug"
+              echo "PUBLISH_GH_RELEASE=false"
+            } >> "$GITHUB_ENV"
+          fi
 
       - name: ☕ Set up Java 17
         uses: actions/setup-java@v6
@@ -79,25 +101,80 @@ jobs:
       - name: 🧪 Run Unit Tests
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: 🛠️ Build Debug APK
+      - name: 🔍 Run Release Lint Check
+        if: env.BUILD_MODE == 'manual-release'
+        run: gradle lintRelease --stacktrace
+
+      - name: 🛠️ Build APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ env.KEY_ALIAS || secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          VERSION="0.1.0"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          gradle assembleDebug -PversionName="$VERSION" -PversionCode="${{ github.run_number }}" --stacktrace
+          if [ "$BUILD_MODE" = "manual-release" ]; then
+            gradle assembleRelease -PversionName="$VERSION" -PversionCode="${{ github.run_number }}" --stacktrace
+          else
+            gradle assembleDebug -PversionName="$VERSION" -PversionCode="${{ github.run_number }}" --stacktrace
+          fi
 
-      - name: 📦 Prepare Debug Artifacts & SHA-256 Checksums
+      - name: 📦 Prepare Artifacts & SHA-256 Checksums
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/*.apk dist/
+          cp "$APK_DIR"/*.apk dist/
           cd dist
           for apk in *.apk; do
             sha256sum "$apk" > "$apk.sha256"
           done
           ls -lh
+
+      - name: 📝 Generate Testing Changelog
+        if: env.PUBLISH_GH_RELEASE == 'true'
+        run: |
+          git fetch --tags --force || true
+          PREV_COMMIT=$(git rev-list -n 1 testing 2>/dev/null || true)
+          if [ -n "$PREV_COMMIT" ] && [ "$PREV_COMMIT" != "${{ github.sha }}" ]; then
+            RANGE="${PREV_COMMIT}..HEAD"
+          else
+            RANGE="-n 20 HEAD"
+          fi
+
+          python3 - "$RANGE" "${{ github.ref_name }}" "${{ github.run_number }}" "$VERSION" > release_notes.md << 'EOF'
+          import re
+          import subprocess
+          import sys
+
+          git_range, branch, run_num, version = sys.argv[1:5]
+          cmd = ["git", "log"] + git_range.split() + ["--no-merges", "--pretty=format:%h|%s|%b%x1e"]
+          raw = subprocess.check_output(cmd, text=True, errors="replace")
+
+          commits = []
+          issues = set()
+          for entry in raw.split("\x1e"):
+              entry = entry.strip()
+              if not entry:
+                  continue
+              parts = entry.split("|", 2)
+              sha = parts[0]
+              subj = parts[1] if len(parts) > 1 else ""
+              body = parts[2] if len(parts) > 2 else ""
+              commits.append(f"- {subj} (`{sha}`)")
+              for m in re.findall(r"#(\d+)", f"{subj}\n{body}"):
+                  issues.add(int(m))
+
+          print(f"## 🧪 ForkyHome v{version} Testing (Build #{run_num} · `{branch}`)\n")
+          print("### 📋 Issues")
+          if issues:
+              for num in sorted(issues):
+                  print(f"- #{num}")
+          else:
+              print("- No referenced issues since last testing release.")
+          print("\n### 📝 Commits")
+          if commits:
+              print("\n".join(commits))
+          else:
+              print("- No new commits since last testing release.")
+          EOF
+          cat release_notes.md
 
       - name: 📊 Generate Build & Test Summary
         if: always()
@@ -106,16 +183,25 @@ jobs:
           APK_NAME=$([ -n "$APK_FILE" ] && basename "$APK_FILE" || echo "N/A")
           APK_SIZE=$([ -n "$APK_FILE" ] && du -h "$APK_FILE" | cut -f1 || echo "N/A")
           APK_SHA256=$([ -n "$APK_FILE" ] && sha256sum "$APK_FILE" | cut -d' ' -f1 || echo "N/A")
+          if [ "$BUILD_MODE" = "manual-release" ]; then
+            MODE_LABEL="Manual Develop Release-Optimized (assembleRelease)"
+            GH_RELEASE_LABEL="🚀 Pre-release tag \`testing\`"
+          else
+            MODE_LABEL="Push Debug (assembleDebug)"
+            GH_RELEASE_LABEL="⏭️ Skipped (Telegram only)"
+          fi
 
           {
-            echo "### 🤖 ForkyHome Debug Build Summary"
+            echo "### 🤖 ForkyHome Testing Build Summary"
             echo "| Field | Value |"
             echo "| :--- | :--- |"
+            echo "| ⚙️ **Mode** | $MODE_LABEL |"
             echo "| 🌿 **Branch** | \`${{ github.ref_name }}\` |"
+            echo "| 🏷️ **Version** | \`$VERSION\` (\`versionCode: ${{ github.run_number }}\`) |"
             echo "| 📦 **Artifact** | \`$APK_NAME\` |"
             echo "| 📏 **Size** | \`$APK_SIZE\` |"
-            echo "| 🔢 **Version Code** | \`${{ github.run_number }}\` |"
             echo "| 🔑 **Signing** | 🔐 Debug Keystore |"
+            echo "| 🚀 **GitHub Release** | $GH_RELEASE_LABEL |"
             echo "| 🔒 **SHA-256** | \`$APK_SHA256\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -128,7 +214,21 @@ jobs:
           echo "KEYSTORE_FILE=" >> "$GITHUB_ENV"
           echo "KEY_ALIAS=" >> "$GITHUB_ENV"
 
-      - name: 📲 Send Debug APK to Telegram
+      - name: 🚀 Publish Testing GitHub Release
+        if: env.PUBLISH_GH_RELEASE == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: testing
+          target_commitish: ${{ github.sha }}
+          name: ForkyHome v${{ env.VERSION }} (Testing #${{ github.run_number }})
+          body_path: release_notes.md
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/*.apk
+            dist/*.apk.sha256
+
+      - name: 📲 Send APK to Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID_DEBUG }}
@@ -136,6 +236,8 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           RUN_NUM: ${{ github.run_number }}
           COMMIT_SHA: ${{ github.sha }}
+          BUILD_MODE: ${{ env.BUILD_MODE }}
+          PUBLISH_GH_RELEASE: ${{ env.PUBLISH_GH_RELEASE }}
         if: env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
         run: |
           APK_FILE=$(ls dist/*.apk | head -n 1)
@@ -164,6 +266,7 @@ jobs:
           version = os.environ.get("VERSION", "0.1.0")
           run_num = os.environ["RUN_NUM"]
           branch = html.escape(os.environ["BRANCH"])
+          publish_release = os.environ.get("PUBLISH_GH_RELEASE", "false") == "true"
 
           cmd = ["git", "log"] + git_range.split() + ["--no-merges", "--pretty=format:%H|%h|%s|%b%x1e"]
           raw = subprocess.check_output(cmd, text=True, errors="replace")
@@ -184,12 +287,24 @@ jobs:
               for m in re.findall(r"#(\d+)", f"{parts[2] if len(parts) > 2 else ''}\n{body}"):
                   issues.add(int(m))
 
+          title_line = (
+              "🧪 <b>[DEVELOP RELEASE] ForkyHome Testing</b>"
+              if publish_release
+              else "🧪 <b>[DEBUG] ForkyHome Testing</b>"
+          )
+          release_line = (
+              f"\n🔗 <a href=\"{repo_url}/releases/tag/testing\">Ver Release en GitHub</a>"
+              if publish_release
+              else ""
+          )
+
           header = (
-              f"🧪 <b>[DEBUG] ForkyHome Testing</b>\n"
-              f"🏷 <b>Versión:</b> <code>v{version}</code> · <b>Build:</b> <code>#{run_num}</code>\n"
+              f"{title_line}\n"
+              f"🏷 <b>Versión:</b> <code>v{html.escape(version)}</code> · <b>Build:</b> <code>#{run_num}</code>\n"
               f"🌿 <b>Rama:</b> <code>{branch}</code>\n"
               f"📦 <b>APK:</b> <code>{html.escape(apk_name)}</code> ({apk_size})\n"
               f"🔒 <b>SHA-256:</b> <code>{apk_sha256[:16]}...</code>"
+              f"{release_line}"
           )
 
           issues_block = ""
@@ -229,4 +344,4 @@ jobs:
       - name: 🔒 Final Runner Secret & Workspace Cleanup
         if: always()
         run: |
-          rm -rf dist "$RUNNER_TEMP"/*.jks
+          rm -rf dist release_notes.md "$RUNNER_TEMP"/*.jks

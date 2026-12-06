@@ -73,13 +73,10 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -120,7 +117,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -146,7 +142,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val FloatingMenuShape = RoundedCornerShape(24.dp)
 private val FolderCardShape = RoundedCornerShape(28.dp)
 private val CellHighlightShape = RoundedCornerShape(20.dp)
 private val DockShape = RoundedCornerShape(32.dp)
@@ -549,9 +544,9 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
     fun common(app: AppInfo): List<MenuAction> = buildList {
         addAll(shortcutActions(app))
         val hasWidgets = runCatching {
-            widgets.manager.installedProviders.any {
-                it.provider.packageName == app.pkg &&
-                    (it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0
+            val targetUser = app.user ?: android.os.Process.myUserHandle()
+            widgets.manager.getInstalledProvidersForPackage(app.pkg, targetUser).any {
+                (it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0
             }
         }.getOrDefault(false)
         if (hasWidgets) {
@@ -1540,77 +1535,36 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
         }
 
         if (showMenu && activeDrag == null) {
-            val dpOffset = with(density) {
-                DpOffset(menuOffsetInRoot.x.toDp(), menuOffsetInRoot.y.toDp())
+            val widgetsLabel = stringResource(R.string.menu_widgets)
+            val wallpaperLabel = stringResource(R.string.menu_wallpaper)
+            val settingsLabel = stringResource(R.string.menu_launcher_settings)
+            val anchor = remember(menuOffsetInRoot) {
+                Rect(
+                    left = menuOffsetInRoot.x,
+                    top = menuOffsetInRoot.y,
+                    right = menuOffsetInRoot.x + 1f,
+                    bottom = menuOffsetInRoot.y + 1f,
+                )
             }
-            DropdownMenu(
-                expanded = true,
-                onDismissRequest = { showMenu = false },
-                offset = dpOffset,
-                shape = FloatingMenuShape,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.menu_widgets), style = MaterialTheme.typography.bodyLarge) },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    colors = MenuDefaults.itemColors(
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        leadingIconColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    onClick = {
-                        showMenu = false
+            val menuActions = remember(widgetsLabel, wallpaperLabel, settingsLabel) {
+                listOf(
+                    MenuAction(label = widgetsLabel, icon = Icons.Default.Add) {
                         if (checkUnlocked()) showWidgets = true
                     },
-                )
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(R.string.menu_wallpaper),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
+                    MenuAction(label = wallpaperLabel, icon = Icons.Default.Edit) {
+                        openWallpaperPicker(ctx)
                     },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                    MenuAction(label = settingsLabel, icon = Icons.Default.Settings) {
+                        showSettings = true
                     },
-                    colors = MenuDefaults.itemColors(
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        leadingIconColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    onClick = { showMenu = false; openWallpaperPicker(ctx) },
-                )
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            stringResource(R.string.menu_launcher_settings),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Settings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    colors = MenuDefaults.itemColors(
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        leadingIconColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    onClick = { showMenu = false; showSettings = true },
                 )
             }
+            TrebuchetAppPopup(
+                anchorBoundsInWindow = anchor,
+                actions = menuActions,
+                onDismiss = { showMenu = false },
+                showArrowWhenPossible = false,
+            )
         }
 
         AppDrawer(

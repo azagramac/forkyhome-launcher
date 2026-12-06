@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -78,6 +79,7 @@ internal const val TREBUCHET_SHORTCUT_COLLAPSE_THRESHOLD = 6
 private val PopupItemWidth = 216.dp
 private val PopupItemHeight = 52.dp
 private val PopupMargin = 2.dp
+private val PopupSectionGap = 8.dp
 private val PopupOutlineRadius = 24.dp
 private val PopupSmallerRadius = 4.dp
 private val PopupSingleItemRadius = 26.dp
@@ -94,7 +96,7 @@ private val DeepShortcutTextPaddingStart = 54.dp
 private val SystemShortcutIconSize = 20.dp
 private val SystemShortcutMarginStart = 16.dp
 private val SystemShortcutHeaderIconTouchSize = 48.dp
-private val PopupElevation = 2.dp
+private val PopupElevation = 6.dp
 private val PopupOuterShadowPad = 8.dp
 
 private const val OPEN_DURATION_MS = 200
@@ -288,6 +290,7 @@ internal fun TrebuchetAppPopup(
     anchorBoundsInWindow: Rect?,
     actions: List<MenuAction>,
     onDismiss: () -> Unit,
+    showArrowWhenPossible: Boolean = true,
 ) {
     if (actions.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -297,6 +300,7 @@ internal fun TrebuchetAppPopup(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val isRtl = layoutDirection == LayoutDirection.Rtl
+    val rootView = LocalView.current
     val scope = rememberCoroutineScope()
 
     val statusTopPx = WindowInsets.statusBars.getTop(density)
@@ -312,6 +316,8 @@ internal fun TrebuchetAppPopup(
     val outlineRadiusPx = with(density) { PopupOutlineRadius.toPx() }
     val extraVerticalPaddingPx = with(density) { PopupVerticalPadding.roundToPx() }
     val shadowPadPx = with(density) { PopupOuterShadowPad.roundToPx() }
+    val arrowShadowBlurPx = with(density) { 4.dp.toPx() }
+    val arrowShadowDyPx = with(density) { 2.dp.toPx() }
 
     val deepShortcuts = remember(actions) {
         actions.filter { it.isShortcut }.take(TREBUCHET_MAX_DEEP_SHORTCUTS)
@@ -342,12 +348,81 @@ internal fun TrebuchetAppPopup(
         }
     }
 
-    val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
+    val itemHeightPx = with(density) { PopupItemHeight.roundToPx() }
+    val itemGapPx = with(density) { PopupMargin.roundToPx() }
+    val sectionGapPx = with(density) { PopupSectionGap.roundToPx() }
+    val estimatedBodyWidthPx = with(density) { containerWidth.roundToPx() }
+    val estimatedBodyHeightPx = remember(
+        collapseSystem,
+        headerSystemActions.size,
+        widgetAction,
+        deepShortcuts.size,
+        itemHeightPx,
+        itemGapPx,
+        sectionGapPx,
+    ) {
+        val topBlocks = buildList {
+            if (collapseSystem) {
+                if (headerSystemActions.isNotEmpty()) add(itemHeightPx)
+                if (widgetAction != null) add(itemHeightPx)
+            } else if (headerSystemActions.isNotEmpty()) {
+                val n = headerSystemActions.size
+                add(n * itemHeightPx + (n - 1) * itemGapPx)
+            }
+        }
+        val topHeight = if (topBlocks.isEmpty()) 0 else topBlocks.sum() + (topBlocks.size - 1) * itemGapPx
+        val deepHeight = if (deepShortcuts.isEmpty()) {
+            0
+        } else {
+            val m = deepShortcuts.size
+            m * itemHeightPx + (m - 1) * itemGapPx
+        }
+        val gapBetweenSections = if (topHeight > 0 && deepHeight > 0) sectionGapPx else 0
+        (topHeight + gapBetweenSections + deepHeight).coerceAtLeast(itemHeightPx)
+    }
+
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val textColor = MaterialTheme.colorScheme.onSurface
-    val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
+    val iconTint = MaterialTheme.colorScheme.onSurface
+
+    val initialPlacement = remember(
+        anchorBoundsInWindow,
+        estimatedBodyWidthPx,
+        estimatedBodyHeightPx,
+        statusTopPx,
+        navBottomPx,
+        isRtl,
+    ) {
+        if (anchorBoundsInWindow == null || rootView.width <= 0 || rootView.height <= 0) {
+            null
+        } else {
+            computeTrebuchetPopupPlacement(
+                anchor = PopupRect(
+                    left = anchorBoundsInWindow.left.roundToInt(),
+                    top = anchorBoundsInWindow.top.roundToInt(),
+                    right = anchorBoundsInWindow.right.roundToInt(),
+                    bottom = anchorBoundsInWindow.bottom.roundToInt(),
+                ),
+                popupWidthPx = estimatedBodyWidthPx,
+                popupHeightPx = estimatedBodyHeightPx,
+                screenWidthPx = rootView.width,
+                screenHeightPx = rootView.height,
+                insetsLeftPx = 0,
+                insetsTopPx = statusTopPx,
+                insetsRightPx = 0,
+                insetsBottomPx = navBottomPx,
+                arrowWidthPx = arrowWidthPx,
+                arrowHeightPx = arrowHeightPx,
+                arrowOffsetVerticalPx = arrowOffsetVerticalPx,
+                arrowOffsetHorizontalPx = arrowOffsetHorizontalPx,
+                extraVerticalPaddingPx = extraVerticalPaddingPx,
+                isRtl = isRtl,
+            )
+        }
+    }
 
     var bodySize by remember { mutableStateOf(IntSize.Zero) }
-    var lastPlacement by remember { mutableStateOf<PopupPlacement?>(null) }
+    var lastPlacement by remember(initialPlacement) { mutableStateOf(initialPlacement) }
     var isClosing by remember { mutableStateOf(false) }
 
     val scaleAnim = remember { Animatable(0.5f) }
@@ -406,6 +481,9 @@ internal fun TrebuchetAppPopup(
     val positionProvider = remember(
         anchorBoundsInWindow,
         bodySize,
+        estimatedBodyWidthPx,
+        estimatedBodyHeightPx,
+        showArrowWhenPossible,
         statusTopPx,
         navBottomPx,
         arrowWidthPx,
@@ -439,8 +517,8 @@ internal fun TrebuchetAppPopup(
                     )
                 }
 
-                val measuredW = if (bodySize.width > 0) bodySize.width else (popupContentSize.width - shadowPadPx * 2).coerceAtLeast(1)
-                val measuredH = if (bodySize.height > 0) bodySize.height else (popupContentSize.height - shadowPadPx * 2).coerceAtLeast(1)
+                val measuredW = if (bodySize.width > 0) bodySize.width else estimatedBodyWidthPx
+                val measuredH = if (bodySize.height > 0) bodySize.height else estimatedBodyHeightPx
 
                 val placement = computeTrebuchetPopupPlacement(
                     anchor = anchor,
@@ -460,7 +538,8 @@ internal fun TrebuchetAppPopup(
                     isRtl = isRtl,
                 )
                 lastPlacement = placement
-                val topOriginY = if (placement.showArrow && !placement.isAboveIcon) {
+                val hasArrow = showArrowWhenPossible && placement.showArrow
+                val topOriginY = if (hasArrow && !placement.isAboveIcon) {
                     minOf(placement.popupY, placement.arrowY)
                 } else {
                     placement.popupY
@@ -484,21 +563,23 @@ internal fun TrebuchetAppPopup(
         ),
     ) {
         val placement = lastPlacement
-        val showArrow = placement?.showArrow == true
+        val showArrow = showArrowWhenPossible && (placement?.showArrow == true)
+        val effectiveBodyW = if (bodySize.width > 0) bodySize.width else estimatedBodyWidthPx
+        val effectiveBodyH = if (bodySize.height > 0) bodySize.height else estimatedBodyHeightPx
         val isAboveIcon = placement?.isAboveIcon ?: true
         val isLeftAligned = placement?.isLeftAligned ?: !isRtl
         val arrowOverlapPx = arrowHeightPx + arrowOffsetVerticalPx
 
         val bodyTopOffsetPx = if (showArrow && !isAboveIcon) arrowOverlapPx else 0
         val arrowTopOffsetPx = if (isAboveIcon) {
-            bodySize.height + arrowOffsetVerticalPx
+            effectiveBodyH + arrowOffsetVerticalPx
         } else {
             0
         }
         val arrowLeftOffsetPx = if (isLeftAligned) {
             arrowOffsetHorizontalPx
         } else {
-            (bodySize.width - arrowOffsetHorizontalPx - arrowWidthPx).coerceAtLeast(0)
+            (effectiveBodyW - arrowOffsetHorizontalPx - arrowWidthPx).coerceAtLeast(0)
         }
 
         val arrowSpaceDp = with(density) { arrowOverlapPx.coerceAtLeast(0).toDp() }
@@ -523,41 +604,45 @@ internal fun TrebuchetAppPopup(
                 modifier = Modifier
                     .width(containerWidth)
                     .let { m ->
-                        if (showArrow && bodySize.height > 0) {
-                            val totalHeightDp = with(density) { bodySize.height.toDp() } + arrowSpaceDp
+                        if (showArrow) {
+                            val totalHeightDp = with(density) { effectiveBodyH.toDp() } + arrowSpaceDp
                             m.height(totalHeightDp)
                         } else {
                             m
                         }
                     },
             ) {
+                val hasTopSection = headerSystemActions.isNotEmpty() || widgetAction != null
+                val hasBottomSection = deepShortcuts.isNotEmpty()
                 Column(
                     modifier = Modifier
                         .offset { IntOffset(0, bodyTopOffsetPx) }
                         .width(containerWidth)
                         .onSizeChanged { bodySize = it },
-                    verticalArrangement = Arrangement.spacedBy(PopupMargin),
+                    verticalArrangement = Arrangement.Top,
                 ) {
                     if (collapseSystem) {
-                        if (headerSystemActions.isNotEmpty()) {
-                            SystemShortcutIconsRow(
-                                actions = headerSystemActions,
-                                containerColor = surfaceColor,
-                                iconTint = iconTint,
-                                onActionClick = ::onActionSelected,
-                            )
-                        }
-                        if (widgetAction != null) {
-                            PopupRowSurface(
-                                shape = RoundedCornerShape(PopupSingleItemRadius),
-                                containerColor = surfaceColor,
-                                onClick = { onActionSelected(widgetAction) },
-                            ) {
-                                SystemShortcutRowContent(
-                                    action = widgetAction,
-                                    textColor = textColor,
+                        Column(verticalArrangement = Arrangement.spacedBy(PopupMargin)) {
+                            if (headerSystemActions.isNotEmpty()) {
+                                SystemShortcutIconsRow(
+                                    actions = headerSystemActions,
+                                    containerColor = surfaceColor,
                                     iconTint = iconTint,
+                                    onActionClick = ::onActionSelected,
                                 )
+                            }
+                            if (widgetAction != null) {
+                                PopupRowSurface(
+                                    shape = RoundedCornerShape(PopupSingleItemRadius),
+                                    containerColor = surfaceColor,
+                                    onClick = { onActionSelected(widgetAction) },
+                                ) {
+                                    SystemShortcutRowContent(
+                                        action = widgetAction,
+                                        textColor = textColor,
+                                        iconTint = iconTint,
+                                    )
+                                }
                             }
                         }
                     } else if (headerSystemActions.isNotEmpty()) {
@@ -577,6 +662,10 @@ internal fun TrebuchetAppPopup(
                                 }
                             }
                         }
+                    }
+
+                    if (hasTopSection && hasBottomSection) {
+                        Spacer(Modifier.height(PopupSectionGap))
                     }
 
                     if (deepShortcuts.isNotEmpty()) {
@@ -599,19 +688,21 @@ internal fun TrebuchetAppPopup(
                     }
                 }
 
-                if (showArrow && bodySize.width > 0 && bodySize.height > 0) {
+                if (showArrow) {
                     RoundedArrowView(
                         widthPx = arrowWidthPx.toFloat(),
                         heightPx = arrowHeightPx.toFloat(),
                         tipRadiusPx = arrowCornerRadiusPx,
                         popupRadiusPx = outlineRadiusPx,
-                        popupWidthPx = bodySize.width.toFloat(),
-                        popupHeightPx = bodySize.height.toFloat(),
+                        popupWidthPx = effectiveBodyW.toFloat(),
+                        popupHeightPx = effectiveBodyH.toFloat(),
                         arrowOffsetXPx = arrowOffsetHorizontalPx.toFloat(),
                         arrowOverlapYPx = (-arrowOffsetVerticalPx).toFloat(),
                         isPointingUp = !isAboveIcon,
                         leftAligned = isLeftAligned,
                         color = surfaceColor,
+                        shadowBlurPx = arrowShadowBlurPx,
+                        shadowDyPx = arrowShadowDyPx,
                         modifier = Modifier
                             .offset { IntOffset(arrowLeftOffsetPx, arrowTopOffsetPx) }
                             .size(PopupArrowWidth, PopupArrowHeight),
@@ -812,6 +903,8 @@ private fun RoundedArrowView(
     isPointingUp: Boolean,
     leftAligned: Boolean,
     color: Color,
+    shadowBlurPx: Float,
+    shadowDyPx: Float,
     modifier: Modifier = Modifier,
 ) {
     val colorArgb = color.toArgb()
@@ -840,10 +933,11 @@ private fun RoundedArrowView(
             leftAligned = leftAligned,
         )
     }
-    val paint = remember(colorArgb) {
+    val paint = remember(colorArgb, shadowBlurPx, shadowDyPx) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             this.color = colorArgb
+            setShadowLayer(shadowBlurPx, 0f, shadowDyPx, 0x26000000)
         }
     }
 
