@@ -459,17 +459,6 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
     LaunchedEffect(pagerState.currentPage) { container.currentPage = pagerState.currentPage }
     LaunchedEffect(Unit) {
         container.homeEvents.collect { animate ->
-            // Swipe-up desde el borde inferior (navegación por gestos) estando ya en el escritorio:
-            // el sistema captura ese gesto y solo entrega el intent de "inicio"; lo usamos para abrir el cajón.
-            val gestureNav = if (animate) {
-                Settings.Secure.getInt(ctx.contentResolver, "navigation_mode", 0) == 2
-            } else {
-                false
-            }
-            val alreadyAtHome = animate && gestureNav &&
-                    !showSettings && !showMenu && !showWidgets && openFolderId == null &&
-                    editingIconApp == null && resizingWidgetId == null && dragSession == null &&
-                    !drawer.isOpen && pagerState.currentPage == 0 && !pagerState.isScrollInProgress
             showSettings = false
             showMenu = false
             openFolderId = null
@@ -477,9 +466,7 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
             resizingWidgetId = null
             dragSession = null
             isHoldingItem = false
-            if (alreadyAtHome) {
-                drawer.animateTo(1f)
-            } else if (animate) {
+            if (animate) {
                 if (drawer.isOpen) drawer.animateTo(0f) else if (pagerState.currentPage != 0) pagerState.animateScrollToPage(
                     0
                 )
