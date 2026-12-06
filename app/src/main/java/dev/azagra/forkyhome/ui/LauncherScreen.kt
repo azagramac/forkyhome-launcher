@@ -461,18 +461,22 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
         container.homeEvents.collect { animate ->
             // Swipe-up desde el borde inferior (navegación por gestos) estando ya en el escritorio:
             // el sistema captura ese gesto y solo entrega el intent de "inicio"; lo usamos para abrir el cajón.
-            val gestureNav = Settings.Secure.getInt(ctx.contentResolver, "navigation_mode", 0) == 2
+            val gestureNav = if (animate) {
+                Settings.Secure.getInt(ctx.contentResolver, "navigation_mode", 0) == 2
+            } else {
+                false
+            }
             val alreadyAtHome = animate && gestureNav &&
                     !showSettings && !showMenu && !showWidgets && openFolderId == null &&
                     editingIconApp == null && resizingWidgetId == null && dragSession == null &&
                     !drawer.isOpen && pagerState.currentPage == 0 && !pagerState.isScrollInProgress
-            showSettings = false
-            showMenu = false
-            openFolderId = null
-            editingIconApp = null
-            resizingWidgetId = null
-            dragSession = null
-            isHoldingItem = false
+            if (showSettings) showSettings = false
+            if (showMenu) showMenu = false
+            if (openFolderId != null) openFolderId = null
+            if (editingIconApp != null) editingIconApp = null
+            if (resizingWidgetId != null) resizingWidgetId = null
+            if (dragSession != null) dragSession = null
+            if (isHoldingItem) isHoldingItem = false
             if (alreadyAtHome) {
                 drawer.animateTo(1f)
             } else if (animate) {

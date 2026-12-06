@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.text.format.DateFormat
@@ -39,6 +41,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +63,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class NextCalendarEvent(
@@ -76,16 +80,26 @@ fun AtAGlanceHeader(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var nextAlarmMillis by remember { mutableLongStateOf(readNextAlarmMillis(ctx)) }
+    var nextAlarmMillis by remember { mutableLongStateOf(0L) }
     var batteryPct by remember { mutableIntStateOf(100) }
     var isCharging by remember { mutableStateOf(false) }
+    var hasCalendarPerm by remember(ctx) { mutableStateOf(checkCalendarPerm(ctx)) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(ctx, lifecycleOwner) {
+    DisposableEffect(ctx, lifecycleOwner, previewMode) {
         fun refreshState(action: String? = null, batteryIntent: Intent? = null) {
             if (action == null || action != Intent.ACTION_BATTERY_CHANGED) {
-                nowMillis = System.currentTimeMillis()
+                val currentMs = System.currentTimeMillis()
+                val forceClockUpdate = action == Intent.ACTION_TIME_TICK ||
+                    action == Intent.ACTION_TIME_CHANGED ||
+                    action == Intent.ACTION_DATE_CHANGED ||
+                    action == Intent.ACTION_TIMEZONE_CHANGED
+                if (forceClockUpdate || (currentMs / 60_000L) != (nowMillis / 60_000L)) {
+                    nowMillis = currentMs
+                }
             }
             if (action == null ||
                 action == AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED ||
@@ -93,20 +107,24 @@ fun AtAGlanceHeader(
                 action == Intent.ACTION_DATE_CHANGED ||
                 action == Intent.ACTION_TIMEZONE_CHANGED
             ) {
-                nextAlarmMillis = readNextAlarmMillis(ctx)
-            }
-            if (action == null || action == Intent.ACTION_BATTERY_CHANGED) {
-                val bIntent = batteryIntent ?: ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                if (bIntent != null) {
-                    val level = bIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                    val scale = bIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-                    if (level >= 0 && scale > 0) {
-                        batteryPct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
+                scope.launch(Dispatchers.IO) {
+                    val alarm = readNextAlarmMillis(ctx)
+                    val perm = checkCalendarPerm(ctx)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (nextAlarmMillis != alarm) nextAlarmMillis = alarm
+                        if (hasCalendarPerm != perm) hasCalendarPerm = perm
                     }
-                    val status = bIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-                    isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                        status == BatteryManager.BATTERY_STATUS_FULL
                 }
+            }
+            if (action == Intent.ACTION_BATTERY_CHANGED && batteryIntent != null) {
+                val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                if (level >= 0 && scale > 0) {
+                    batteryPct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
+                }
+                val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
             }
         }
 
@@ -127,14 +145,24 @@ fun AtAGlanceHeader(
             addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
         }
         var registered = false
-        fun register() {
+        fun registerNow() {
             if (!registered) {
                 refreshState()
                 ctx.registerReceiver(receiver, filter)
                 registered = true
             }
         }
+        val deferredRegister = Runnable { registerNow() }
+        fun scheduleRegister() {
+            mainHandler.removeCallbacks(deferredRegister)
+            if (previewMode) {
+                registerNow()
+            } else {
+                mainHandler.postDelayed(deferredRegister, 260L)
+            }
+        }
         fun unregister() {
+            mainHandler.removeCallbacks(deferredRegister)
             if (registered) {
                 runCatching { ctx.unregisterReceiver(receiver) }
                 registered = false
@@ -143,14 +171,14 @@ fun AtAGlanceHeader(
 
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> register()
+                Lifecycle.Event.ON_START -> scheduleRegister()
                 Lifecycle.Event.ON_STOP -> unregister()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            register()
+            scheduleRegister()
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -158,9 +186,6 @@ fun AtAGlanceHeader(
         }
     }
 
-    val hasCalendarPerm = remember(ctx, nowMillis) {
-        ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-    }
     val nextEvent by produceState<NextCalendarEvent?>(null, s.smartspaceShowCalendar, hasCalendarPerm, nowMillis / 60_000L) {
         value = if (s.smartspaceShowCalendar && hasCalendarPerm) {
             withContext(Dispatchers.IO) { readNextCalendarEvent(ctx, nowMillis) }
@@ -343,6 +368,9 @@ fun AtAGlanceHeader(
         }
     }
 }
+
+private fun checkCalendarPerm(ctx: Context): Boolean =
+    ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
 private fun readNextCalendarEvent(ctx: Context, nowMillis: Long): NextCalendarEvent? = runCatching {
     val endMillis = nowMillis + 12 * 60 * 60 * 1000L

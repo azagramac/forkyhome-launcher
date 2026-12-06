@@ -14,6 +14,7 @@ import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.geometry.Offset
+import java.util.concurrent.Executors
 import kotlin.math.hypot
 
 const val WIDGET_HOST_ID = 1024
@@ -119,6 +120,19 @@ class WidgetController(
     val host = LauncherWidgetHost(activity.applicationContext)
     val manager: AppWidgetManager = AppWidgetManager.getInstance(activity)
     private val viewCache = HashMap<Int, LongPressHostView>()
+    private val hostExecutor = Executors.newSingleThreadExecutor()
+
+    fun startListeningAsync() {
+        hostExecutor.execute {
+            runCatching { host.startListening() }
+        }
+    }
+
+    fun stopListeningAsync() {
+        hostExecutor.execute {
+            runCatching { host.stopListening() }
+        }
+    }
 
     private var pendingId = -1
     private var pendingInfo: AppWidgetProviderInfo? = null
