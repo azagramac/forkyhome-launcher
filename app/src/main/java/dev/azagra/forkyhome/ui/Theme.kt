@@ -11,8 +11,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.app.NotificationManagerCompat
@@ -33,7 +34,8 @@ private val DefaultLauncherTypography = Typography()
 fun LauncherTheme(mode: ThemeMode, dynamic: Boolean, content: @Composable () -> Unit) {
     val dark = resolveDark(mode)
     val ctx = LocalContext.current
-    val scheme = remember(dynamic, dark, ctx) {
+    val config = LocalConfiguration.current
+    val scheme = remember(dynamic, dark, ctx, config) {
         when {
             dynamic && dark -> dynamicDarkColorScheme(ctx)
             dynamic -> dynamicLightColorScheme(ctx)
@@ -42,11 +44,16 @@ fun LauncherTheme(mode: ThemeMode, dynamic: Boolean, content: @Composable () -> 
         }
     }
     val view = LocalView.current
-    LaunchedEffect(dark, view) {
-        val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
         val c = WindowCompat.getInsetsController(window, view)
-        c.isAppearanceLightStatusBars = !dark
-        c.isAppearanceLightNavigationBars = !dark
+        val lightBars = !dark
+        if (c.isAppearanceLightStatusBars != lightBars) {
+            c.isAppearanceLightStatusBars = lightBars
+        }
+        if (c.isAppearanceLightNavigationBars != lightBars) {
+            c.isAppearanceLightNavigationBars = lightBars
+        }
     }
     MaterialTheme(colorScheme = scheme, typography = DefaultLauncherTypography, content = content)
 }

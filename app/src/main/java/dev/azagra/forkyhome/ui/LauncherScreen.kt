@@ -470,13 +470,13 @@ fun LauncherScreen(s: LauncherSettings, widgets: WidgetController, container: Co
                     !showSettings && !showMenu && !showWidgets && openFolderId == null &&
                     editingIconApp == null && resizingWidgetId == null && dragSession == null &&
                     !drawer.isOpen && pagerState.currentPage == 0 && !pagerState.isScrollInProgress
-            if (showSettings) showSettings = false
-            if (showMenu) showMenu = false
-            if (openFolderId != null) openFolderId = null
-            if (editingIconApp != null) editingIconApp = null
-            if (resizingWidgetId != null) resizingWidgetId = null
-            if (dragSession != null) dragSession = null
-            if (isHoldingItem) isHoldingItem = false
+            showSettings = false
+            showMenu = false
+            openFolderId = null
+            editingIconApp = null
+            resizingWidgetId = null
+            dragSession = null
+            isHoldingItem = false
             if (alreadyAtHome) {
                 drawer.animateTo(1f)
             } else if (animate) {
